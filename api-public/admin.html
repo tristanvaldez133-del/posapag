@@ -100,19 +100,25 @@
         try {
           const { licenses } = await api('/api/superadmin/licenses')
           rows.innerHTML = licenses.map((license) => {
-            const active = license.active && new Date(license.expiresAt) > new Date()
+            const expiresAt = new Date(license.expiresAt)
+            const expired = expiresAt <= new Date()
+            const active = license.active && !expired
+            const status = expired ? 'Expired' : active ? 'Active' : 'Paused'
             const activationDetails = (license.activations || []).map((activation) =>
               `${escapeHtml(activation.deviceId.slice(0, 8))} · activated ${escapeHtml(formatDate(activation.activatedAt))}`,
             ).join('<br>')
             const copyButton = license.code
               ? `<button class="secondary" type="button" data-copycode="${escapeHtml(license.code)}">Copy license</button>`
               : `<small>${license.codeAvailable ? 'Key could not be decrypted; check Render encryption-key settings.' : 'Original key unavailable for this older license.'}</small>`
+            const deleteButton = expired
+              ? `<button class="secondary" type="button" data-delete="${escapeHtml(license.id)}">Delete</button>`
+              : ''
             return `<tr>
               <td><b>${escapeHtml(license.name || `POS ${license.id.slice(-6)}`)}</b><br><small>Code ending ${escapeHtml(license.codeSuffix || '????')}</small><br>${copyButton}${activationDetails ? `<br><small>${activationDetails}</small>` : ''}</td>
               <td>${license.activationCount} / ${license.activationLimit}</td>
               <td><input aria-label="Expiry for ${escapeHtml(license.name || license.id)}" type="datetime-local" data-expiry="${escapeHtml(license.id)}" value="${escapeHtml(toLocalInput(license.expiresAt))}"></td>
-              <td><span class="status ${active ? '' : 'paused'}">${active ? 'Active' : 'Paused'}</span></td>
-              <td><div class="row-actions"><button type="button" data-save="${escapeHtml(license.id)}">Save expiry</button><button class="secondary" type="button" data-toggle="${escapeHtml(license.id)}" data-active="${license.active}">${license.active ? 'Pause' : 'Enable'}</button></div></td>
+              <td><span class="status ${active ? '' : 'paused'}">${status}</span></td>
+              <td><div class="row-actions"><button type="button" data-save="${escapeHtml(license.id)}">Save expiry</button><button class="secondary" type="button" data-toggle="${escapeHtml(license.id)}" data-active="${license.active}">${license.active ? 'Pause' : 'Enable'}</button>${deleteButton}</div></td>
             </tr>`
           }).join('')
           listMessage.textContent = licenses.length ? '' : 'No POS licenses yet.'
@@ -174,6 +180,10 @@
               method: 'PATCH',
               body: JSON.stringify({ active: button.dataset.active !== 'true' }),
             })
+          } else if (button.dataset.delete) {
+            const confirmed = window.confirm('Permanently delete this expired license and its activation history? This cannot be undone.')
+            if (!confirmed) return
+            await api(`/api/superadmin/licenses/${encodeURIComponent(button.dataset.delete)}`, { method: 'DELETE' })
           }
           await refreshLicenses()
         } catch (error) {

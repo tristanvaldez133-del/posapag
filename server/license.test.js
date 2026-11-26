@@ -34,7 +34,7 @@ test('encrypts license codes for storage and rejects modified ciphertext', () =>
   }
   const encrypted = encryptLicenseCode(code, secrets[0])
   const [nonce, tag, ciphertext] = encrypted.split('.')
-  const alteredTag = `${tag.slice(0, -1)}${tag.endsWith('A') ? 'B' : 'A'}`
+  const alteredTag = `${tag.startsWith('A') ? 'B' : 'A'}${tag.slice(1)}`
   assert.throws(() => decryptLicenseCode(`${nonce}.${alteredTag}.${ciphertext}`, secrets[0]))
   assert.throws(() => encryptLicenseCode(code, ''))
   assert.throws(() => encryptLicenseCode(code, 'short'))

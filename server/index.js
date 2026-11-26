@@ -410,6 +410,27 @@ app.patch('/api/superadmin/licenses/:id', requireSuperadmin, async (request, res
   }
 })
 
+app.delete('/api/superadmin/licenses/:id', requireSuperadmin, async (request, response) => {
+  if (!collections) return response.status(503).json({ error: 'License service is unavailable.' })
+  if (!ObjectId.isValid(request.params.id)) return response.status(400).json({ error: 'Invalid POS license.' })
+
+  try {
+    const id = new ObjectId(request.params.id)
+    const result = await collections.licenses.deleteOne({
+      _id: id,
+      expiresAt: { $lte: new Date() },
+    })
+    if (result.deletedCount) return response.json({ deleted: true })
+
+    const license = await collections.licenses.findOne({ _id: id }, { projection: { _id: 1 } })
+    if (!license) return response.status(404).json({ error: 'POS license not found.' })
+    return response.status(409).json({ error: 'Only expired POS licenses can be deleted.' })
+  } catch (error) {
+    console.error('Expired license deletion failed', error)
+    response.status(500).json({ error: 'Could not delete the expired POS license.' })
+  }
+})
+
 app.get('/api/auth/accounts', requirePosLicense, async (_request, response) => {
   if (!collections) return response.status(503).json({ error: 'Authentication service is unavailable.' })
   try {

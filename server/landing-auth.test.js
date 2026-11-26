@@ -56,6 +56,17 @@ test('protects the superadmin dashboard and license management endpoints', async
     headers: { Authorization: `Basic ${token}` },
   })
   assert.equal(authorized.status, 503)
+
+  const unauthorizedDelete = await fetch(`${baseUrl}/api/superadmin/licenses/507f1f77bcf86cd799439011`, {
+    method: 'DELETE',
+  })
+  assert.equal(unauthorizedDelete.status, 401)
+
+  const authorizedDelete = await fetch(`${baseUrl}/api/superadmin/licenses/507f1f77bcf86cd799439011`, {
+    method: 'DELETE',
+    headers: { Authorization: `Basic ${token}` },
+  })
+  assert.equal(authorizedDelete.status, 503)
 })
 
 test('reports license service unavailable when MongoDB is not connected', async () => {
