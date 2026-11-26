@@ -97,6 +97,12 @@ app.get('/api/health', (_request, response) => {
   response.json({ configured: Boolean(collections), online: Boolean(collections) })
 })
 
+if (process.env.API_ONLY === 'true') {
+  app.get('/', (_request, response) => {
+    response.type('text/plain').send('APAG POS API is running. Use the Android app.')
+  })
+}
+
 app.post('/api/auth/login', async (request, response) => {
   if (!collections) return response.status(503).json({ error: 'Authentication service is unavailable.' })
   const inputUsername = request.body?.username
@@ -337,7 +343,7 @@ function initializeDatabase() {
   return databaseInitialization
 }
 
-if (process.env.NODE_ENV === 'production' && !process.env.NETLIFY) {
+if (process.env.NODE_ENV === 'production' && !process.env.NETLIFY && process.env.API_ONLY !== 'true') {
   const distPath = join(process.cwd(), 'dist')
   app.use(express.static(distPath))
   app.use((_request, response) => response.sendFile(join(distPath, 'index.html')))
