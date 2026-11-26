@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">APAG BULALUHAN</string>
+    <string name="title_activity_main">APAG BULALUHAN</string>
+    <string name="package_name">com.apag.bulaluhan</string>
+    <string name="custom_url_scheme">com.apag.bulaluhan</string>
+</resources>

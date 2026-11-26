@@ -1,0 +1,46 @@
+{
+  "name": "apag",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -k \"npm:dev:api\" \"npm:dev:client\"",
+    "dev:api": "node --watch server/index.js",
+    "dev:client": "vite",
+    "build": "tsc -b && vite build",
+    "lint": "oxlint",
+    "preview": "vite preview",
+    "test:auth": "node --test server/auth.test.js",
+    "test:local-auth": "node --experimental-strip-types --test tests/localAuth.test.mjs",
+    "seed:admin": "node server/seed-admin.js",
+    "start": "node server/index.js",
+    "android:sync": "npm run build && cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.5.2",
+    "@capacitor/core": "^8.5.2",
+    "@devlas/capacitor-thermal-printer": "^0.8.0",
+    "@e965/xlsx": "^0.20.3",
+    "dotenv": "^18.0.4",
+    "express": "^5.2.1",
+    "idb": "^8.0.3",
+    "lucide-react": "^1.48.0",
+    "luckysheet": "^2.1.13",
+    "mongodb": "^7.6.0",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.5.2",
+    "@types/node": "^24.13.3",
+    "@types/react": "^19.2.18",
+    "@types/react-dom": "^19.2.7",
+    "@vitejs/plugin-react": "^6.1.1",
+    "concurrently": "^10.0.5",
+    "oxlint": "^1.81.0",
+    "typescript": "~6.0.2",
+    "serverless-http": "^3.2.0",
+    "vite": "^8.3.0",
+    "vite-plugin-pwa": "^1.3.0"
+  }
+}

@@ -1,0 +1,73 @@
+# APAG BULALUHAN
+
+A responsive, offline-capable restaurant register and kitchen manager built with React, TypeScript, and Vite.
+
+## Included
+
+- POS menu with category filters, search, cart quantities, cash/card/GCash selection, cash change, and payment recording.
+- Product management with editable names, categories, availability, uploaded menu images, selling prices, food costs, and automatically calculated gross profit and margin.
+- Month-filtered analytics with daily sales, estimated profit, and transaction details.
+- Ingredient inventory with low-stock warnings and stock-in/stock-used adjustments.
+- Recent transaction history.
+- Device-local Admin and Staff sign-in with username and four-digit PINs; sales record the signed-in cashier.
+- First-run Admin setup and Admin-managed local Staff accounts; Staff can use the POS and other areas but product management is view-only.
+- IndexedDB local storage, so products and sales remain available offline without a server.
+- PWA service-worker caching so the app shell can reopen offline after its first online load.
+- Android ESC/POS receipt printing over USB OTG, Bluetooth SPP, or network, with optional cash-drawer kick on cash sales.
+
+The starter menu, inventory, and transactions are demo data. They are imported into IndexedDB on first run. Local product edits and transactions survive page reloads. Device-local accounts and PIN hashes stay on that device. Products and transactions sync between devices only after deploying/configuring the cloud API and signing in with a server account. Local role checks are not a substitute for server-enforced security, and anyone with control of the device or its app storage may be able to bypass them.
+
+## Deploy the cloud API and web app to Netlify
+
+The web app is a static Vite site. Netlify Functions hosts the API, and MongoDB Atlas stores server accounts, products, and transactions.
+
+1. Push this project to a Git provider and import it in Netlify using **Add new site → Import an existing project**. Netlify reads the build and function settings from `netlify.toml`.
+2. In the Netlify site’s environment variables, set `MONGODB_URI` to the MongoDB Atlas connection string and `MONGODB_DATABASE` to `bulaluhan_pos`. Keep the connection string in Netlify’s server-side environment only; do not put it in `VITE_*` variables or commit it.
+3. Set `CORS_ORIGINS` to `https://localhost,capacitor://localhost` so the Android WebView can call the API. Same-site web requests do not need CORS.
+4. Confirm MongoDB Atlas network access permits connections from the deployed function environment. Use a static egress IP option if your Atlas IP allowlist requires one.
+5. Deploy the site and open `https://YOUR-SITE.netlify.app/api/health`. The response should show `"configured":true`.
+6. To build an APK connected to that site, set the API URL for the build in PowerShell, then sync the Android project:
+
+   ```powershell
+   $env:VITE_API_BASE_URL = "https://YOUR-SITE.netlify.app"
+   npm run android:sync
+   ```
+
+   Open `android` in Android Studio and build the APK. The APK uses this public HTTPS API URL; `localhost` would point back to the phone, not Netlify. The app keeps local data available offline and queues product/sale changes for synchronization when it reconnects.
+
+The Android app signs into the existing server account with its username and PIN. Accounts created only in the device-local setup are not cloud accounts. If the device loses connectivity after a cloud sign-in, queued changes sync when it reconnects; a device that was signed in locally while offline must sign in to a server account to start cloud sync.
+
+## Run locally
+
+```sh
+npm install
+npm run dev
+```
+
+The development command starts Vite and the optional API. No MongoDB configuration or server is needed to use the local POS. If the cloud API is deployed, sign in with a server account to sync; otherwise, create a device-local Admin and PIN and that installation keeps its own accounts and data.
+
+## Android receipt printer
+
+The Android build includes a generic ESC/POS printer adapter for USB OTG, paired Bluetooth SPP, and network printers. It supports common 58 mm and 80 mm layouts; printer-specific commands and non-ESC/POS models may need a vendor driver. USB printers need Android USB-host support and a data-capable USB-C/OTG cable or adapter. Connect a cash drawer to the printer's drawer port; the optional drawer pulse is sent only for cash sales when enabled. Drawer pulse wiring and pin behavior can vary by printer, so verify with the printer model before using it for live sales.
+
+Run `npm run android:sync`, then open the `android` project in Android Studio to build and install the app. Android Studio, a compatible JDK, and the Android SDK are required to create an APK.
+
+## Local accounts and offline data
+
+- Without cloud accounts configured, the first launch displays Admin setup. Choose an Admin name, username, and four-digit PIN; then sign in with that local account.
+- Admins can add or remove Staff accounts in the Staff section. PINs are hashed before being saved; the app does not store PINs as plain text.
+- Device-local accounts are specific to the current browser or Android installation. When cloud sync is configured, server accounts and POS data are shared through MongoDB; local-only accounts do not sync.
+- Sign-in and sales entry work without internet. Device storage can be lost if app/browser data is cleared, the app is uninstalled, or the device fails. Keep separate backups of important sales data.
+- This prototype records payment method metadata only; it does not process payments.
+- This prototype does not process payments. Cash/card/GCash selections are recorded as POS transaction metadata only.
+
+## Checks
+
+```sh
+npm run lint
+npm run build
+npm run test:local-auth
+npm run test:auth
+```
+
+`test:auth` covers server authentication. The app supports device-local sign-in for offline use and server sign-in for cloud sync.
