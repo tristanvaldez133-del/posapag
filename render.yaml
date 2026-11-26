@@ -19,6 +19,8 @@ services:
         sync: false
       - key: LANDING_PASSWORD
         sync: false
+      - key: LICENSE_ENCRYPTION_KEY
+        generateValue: true
       - key: MONGODB_DATABASE
         value: bulaluhan_pos
       - key: CORS_ORIGINS

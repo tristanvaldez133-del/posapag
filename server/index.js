@@ -4,7 +4,7 @@ import express from 'express'
 import { MongoClient, ObjectId } from 'mongodb'
 import { join } from 'node:path'
 import { createSessionToken, hashPin, hashSessionToken, isValidLoginPin, isValidPin, isValidUsername, normalizeUsername, verifyPin } from './auth.js'
-import { createLicenseCode, hashLicenseCode, isLicenseExpired, isValidDeviceId, parseLicenseSettings } from './license.js'
+import { createLicenseCode, decryptLicenseCode, encryptLicenseCode, hashLicenseCode, isLicenseExpired, isValidDeviceId, isValidLicenseCode, parseLicenseSettings } from './license.js'
 
 const app = express()
 app.set('trust proxy', 1)
@@ -210,6 +210,8 @@ function publicLicense(license) {
     activationCount: license.activations?.length ?? 0,
     expiresAt: license.expiresAt,
     active: license.active,
+    codeSuffix: license.codeSuffix,
+    codeAvailable: Boolean(license.encryptedCode),
     activations: (license.activations ?? []).map(({ deviceId, activatedAt, lastSeenAt }) => ({
       deviceId,
       activatedAt,
@@ -323,7 +325,18 @@ app.get('/api/superadmin/licenses', requireSuperadmin, async (_request, response
   if (!collections) return response.status(503).json({ error: 'License service is unavailable.' })
   try {
     const licenses = await collections.licenses.find({}).sort({ createdAt: -1 }).toArray()
-    response.set('Cache-Control', 'no-store').json({ licenses: licenses.map(publicLicense) })
+    const adminLicenses = licenses.map((license) => {
+      let code = null
+      if (license.encryptedCode && process.env.LICENSE_ENCRYPTION_KEY) {
+        try {
+          code = decryptLicenseCode(license.encryptedCode, process.env.LICENSE_ENCRYPTION_KEY)
+        } catch (error) {
+          console.error('Could not decrypt a stored POS license code', error)
+        }
+      }
+      return { ...publicLicense(license), code }
+    })
+    response.set('Cache-Control', 'no-store').json({ licenses: adminLicenses })
   } catch (error) {
     console.error('License list failed', error)
     response.status(500).json({ error: 'Could not load POS licenses.' })
@@ -340,8 +353,15 @@ app.post('/api/superadmin/licenses', requireSuperadmin, async (request, response
   }
 
   const code = createLicenseCode()
+  let encryptedCode
+  try {
+    encryptedCode = encryptLicenseCode(code, process.env.LICENSE_ENCRYPTION_KEY)
+  } catch (error) {
+    return response.status(503).json({ error: error.message })
+  }
   const license = {
     codeHash: hashLicenseCode(code),
+    encryptedCode,
     codeSuffix: code.slice(-4),
     name: settings.name,
     activationLimit: settings.activationLimit,

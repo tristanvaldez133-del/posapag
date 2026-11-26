@@ -1,4 +1,4 @@
-import { createHash, randomInt } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomInt } from 'node:crypto'
 
 const licenseAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 
@@ -18,6 +18,43 @@ export function isValidLicenseCode(code) {
 
 export function hashLicenseCode(code) {
   return createHash('sha256').update(normalizeLicenseCode(code)).digest('hex')
+}
+
+function getEncryptionKey(secret) {
+  if (typeof secret !== 'string' || !secret.trim()) {
+    throw new Error('Set LICENSE_ENCRYPTION_KEY in the Render environment before creating licenses.')
+  }
+  const value = secret.trim()
+  const key = /^[a-f\d]{64}$/i.test(value)
+    ? Buffer.from(value, 'hex')
+    : Buffer.from(value, 'base64')
+  if (key.length !== 32) {
+    throw new Error('LICENSE_ENCRYPTION_KEY must encode exactly 32 random bytes.')
+  }
+  return key
+}
+
+export function encryptLicenseCode(code, secret) {
+  const nonce = randomBytes(12)
+  const cipher = createCipheriv('aes-256-gcm', getEncryptionKey(secret), nonce)
+  const ciphertext = Buffer.concat([cipher.update(code, 'utf8'), cipher.final()])
+  return [nonce, cipher.getAuthTag(), ciphertext].map((part) => part.toString('base64url')).join('.')
+}
+
+export function decryptLicenseCode(encrypted, secret) {
+  const [nonceValue, tagValue, ciphertextValue, extra] = encrypted.split('.')
+  if (!nonceValue || !tagValue || !ciphertextValue || extra !== undefined) {
+    throw new Error('Encrypted license code is invalid.')
+  }
+  const nonce = Buffer.from(nonceValue, 'base64url')
+  const authTag = Buffer.from(tagValue, 'base64url')
+  if (nonce.length !== 12 || authTag.length !== 16) throw new Error('Encrypted license code is invalid.')
+  const decipher = createDecipheriv('aes-256-gcm', getEncryptionKey(secret), nonce)
+  decipher.setAuthTag(authTag)
+  return Buffer.concat([
+    decipher.update(Buffer.from(ciphertextValue, 'base64url')),
+    decipher.final(),
+  ]).toString('utf8')
 }
 
 export function isValidDeviceId(deviceId) {

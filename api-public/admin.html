@@ -104,8 +104,11 @@
             const activationDetails = (license.activations || []).map((activation) =>
               `${escapeHtml(activation.deviceId.slice(0, 8))} · activated ${escapeHtml(formatDate(activation.activatedAt))}`,
             ).join('<br>')
+            const copyButton = license.code
+              ? `<button class="secondary" type="button" data-copycode="${escapeHtml(license.code)}">Copy license</button>`
+              : `<small>${license.codeAvailable ? 'Key could not be decrypted; check Render encryption-key settings.' : 'Original key unavailable for this older license.'}</small>`
             return `<tr>
-              <td><b>${escapeHtml(license.name || `POS ${license.id.slice(-6)}`)}</b><br><small>Code ending ${escapeHtml(license.codeSuffix || '????')}</small>${activationDetails ? `<br><small>${activationDetails}</small>` : ''}</td>
+              <td><b>${escapeHtml(license.name || `POS ${license.id.slice(-6)}`)}</b><br><small>Code ending ${escapeHtml(license.codeSuffix || '????')}</small><br>${copyButton}${activationDetails ? `<br><small>${activationDetails}</small>` : ''}</td>
               <td>${license.activationCount} / ${license.activationLimit}</td>
               <td><input aria-label="Expiry for ${escapeHtml(license.name || license.id)}" type="datetime-local" data-expiry="${escapeHtml(license.id)}" value="${escapeHtml(toLocalInput(license.expiresAt))}"></td>
               <td><span class="status ${active ? '' : 'paused'}">${active ? 'Active' : 'Paused'}</span></td>
@@ -156,7 +159,11 @@
         const button = event.target.closest('button')
         if (!button) return
         try {
-          if (button.dataset.save) {
+          if (button.dataset.copycode) {
+            await navigator.clipboard.writeText(button.dataset.copycode)
+            button.textContent = 'Copied'
+            return
+          } else if (button.dataset.save) {
             const input = document.querySelector(`[data-expiry="${CSS.escape(button.dataset.save)}"]`)
             await api(`/api/superadmin/licenses/${encodeURIComponent(button.dataset.save)}`, {
               method: 'PATCH',
