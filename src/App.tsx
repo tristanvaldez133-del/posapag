@@ -7,7 +7,7 @@ import {
   Printer, RefreshCw,
 } from 'lucide-react'
 import { clearPendingCloudChanges, queueCloudChange, readPendingCloudChanges, readRecords, writeRecords } from './database'
-import { CloudApiError, createCloudStaff, fetchCloudAccounts, readCloudData, readCloudStaff, removeCloudStaff as deleteCloudStaff, signInToCloud, signOutFromCloud, writeCloudChanges } from './cloud'
+import { activatePosLicense, CloudApiError, createCloudStaff, fetchCloudAccounts, readCloudData, readCloudStaff, readStoredPosLicense, removeCloudStaff as deleteCloudStaff, signInToCloud, signOutFromCloud, validatePosLicense, writeCloudChanges } from './cloud'
 import { authenticateLocalAccount, cacheCloudAccount, createLocalAccount, getLocalAccounts, publicLocalAccount, removeLocalStaff, type LocalAccount, type LocalAccountInput, type LocalAccountRole } from './localAuth'
 import { androidPrinterAvailable, discoverNetworkPrinters, listPrinters, printReceipt, requestPrinterPermission, savePrinterTarget, savedPrinterTarget, type PrinterDevice, type Receipt } from './printer'
 import type { PrintTarget } from '@devlas/capacitor-thermal-printer'
@@ -19,6 +19,7 @@ type UserRole = LocalAccountRole
 type AuthUser = Omit<LocalAccount, 'pinHash'>
 type StaffAccount = AuthUser
 type LoginAccount = { username: string }
+type LicenseState = 'checking' | 'activation' | 'active' | 'expired'
 type Product = { id: number; name: string; price: number; cost: number; category: Category; emoji: string; image?: string; available: boolean }
 type NewProductDetails = Pick<Product, 'name' | 'category' | 'price' | 'cost'> & { image?: string }
 type CartLine = { product: Product; quantity: number }
@@ -277,6 +278,11 @@ const navItems: { label: View; icon: typeof LayoutGrid }[] = [
 const currency = (amount: number) => `₱${amount.toLocaleString('en-PH')}`
 function App() {
   const [initialLocalAuth] = useState(loadInitialLocalAuth)
+  const [licenseState, setLicenseState] = useState<LicenseState>(() =>
+    !import.meta.env.PROD ? 'active' : readStoredPosLicense() ? 'checking' : 'activation',
+  )
+  const [licenseError, setLicenseError] = useState('')
+  const [licenseExpiresAt, setLicenseExpiresAt] = useState('')
   const [view, setView] = useState<View>('POS')
   const [authUser, setAuthUser] = useState<AuthUser | null>(null)
   const [authError, setAuthError] = useState(initialLocalAuth.error)
@@ -313,6 +319,89 @@ function App() {
   const syncTimer = useRef<number | null>(null)
 
   useEffect(() => {
+    if (!import.meta.env.PROD) return
+    let active = true
+    const storedLicense = readStoredPosLicense()
+    if (!storedLicense) return () => { active = false }
+
+    void validatePosLicense()
+      .then((license) => {
+        if (!active) return
+        setLicenseExpiresAt(license.expiresAt)
+        setLicenseError('')
+        setLicenseState('active')
+      })
+      .catch((error: unknown) => {
+        if (!active) return
+        if (error instanceof CloudApiError && error.licenseRequired) {
+          setLicenseState('activation')
+          setLicenseError(error.message)
+          return
+        }
+        const expiresAt = new Date(storedLicense.expiresAt)
+        setLicenseExpiresAt(storedLicense.expiresAt)
+        const alreadyBlocked = localStorage.getItem('apag.posLicense.blocked') === 'expired'
+        if (alreadyBlocked || !Number.isFinite(expiresAt.getTime()) || expiresAt <= new Date() ||
+          (error instanceof CloudApiError && error.expired)) {
+          localStorage.setItem('apag.posLicense.blocked', 'expired')
+          setLicenseState('expired')
+          setLicenseError(error instanceof Error ? error.message : 'This POS license has expired.')
+        } else {
+          setLicenseState('active')
+        }
+      })
+    return () => { active = false }
+  }, [])
+
+  useEffect(() => {
+    if (!import.meta.env.PROD) return
+    if (licenseState !== 'active') return
+    const expiresAt = new Date(licenseExpiresAt).getTime()
+    const expiryTimer = Number.isFinite(expiresAt)
+      ? window.setTimeout(() => {
+        localStorage.setItem('apag.posLicense.blocked', 'expired')
+        setLicenseState('expired')
+      }, Math.max(0, expiresAt - Date.now()))
+      : null
+    let checking = false
+    const check = () => {
+      if (checking) return
+      checking = true
+      void validatePosLicense()
+        .then((license) => {
+          setLicenseExpiresAt(license.expiresAt)
+          setLicenseError('')
+          setLicenseState('active')
+        })
+        .catch((error: unknown) => {
+          if (error instanceof CloudApiError && (error.expired || error.licenseRequired)) {
+            setLicenseError(error.message)
+            setLicenseState(error.expired ? 'expired' : 'activation')
+          }
+        })
+        .finally(() => { checking = false })
+    }
+    const interval = window.setInterval(check, 30_000)
+    window.addEventListener('online', check)
+    return () => {
+      if (expiryTimer !== null) window.clearTimeout(expiryTimer)
+      window.clearInterval(interval)
+      window.removeEventListener('online', check)
+    }
+  }, [licenseState, licenseExpiresAt])
+
+  useEffect(() => {
+    const handleLicenseBlocked = (event: Event) => {
+      const detail = (event as CustomEvent<{ expired?: boolean; licenseRequired?: boolean }>).detail
+      setLicenseError(detail.expired ? 'This POS license has expired. Contact your administrator.' : 'Activate this POS with a valid license code.')
+      setLicenseState(detail.expired ? 'expired' : 'activation')
+    }
+    window.addEventListener('apag:license-blocked', handleLicenseBlocked)
+    return () => window.removeEventListener('apag:license-blocked', handleLicenseBlocked)
+  }, [])
+
+  useEffect(() => {
+    if (licenseState !== 'active') return
     let active = true
     void fetchCloudAccounts()
       .then((accounts) => { if (active) setCloudAccounts(accounts) })
@@ -323,7 +412,7 @@ function App() {
       })
       .finally(() => { if (active) setCloudAccountsLoaded(true) })
     return () => { active = false }
-  }, [])
+  }, [licenseState])
 
   useEffect(() => {
     if (!authUser || !isCloudAuthenticated || authUser.role !== 'admin') return
@@ -742,6 +831,41 @@ function App() {
     setCashReceived('')
   }
 
+  async function submitLicenseCode(code: string) {
+    setLicenseError('')
+    try {
+      const license = await activatePosLicense(code)
+      setLicenseExpiresAt(license.expiresAt)
+      setCloudAccounts([])
+      setCloudAccountsLoaded(false)
+      setLicenseState('active')
+    } catch (error) {
+      setLicenseError(error instanceof Error ? error.message : 'Could not activate this POS.')
+      throw error
+    }
+  }
+
+  async function retryLicenseCheck() {
+    setLicenseError('')
+    try {
+      const license = await validatePosLicense()
+      setLicenseExpiresAt(license.expiresAt)
+      setLicenseState('active')
+    } catch (error) {
+      setLicenseError(error instanceof Error ? error.message : 'Could not verify the POS license.')
+    }
+  }
+
+  if (licenseState === 'checking') {
+    return <div className="auth-loading" role="status">Checking POS license…</div>
+  }
+  if (licenseState === 'activation') {
+    return <PosLicenseView mode="activation" error={licenseError} onActivate={submitLicenseCode} onRetry={() => void retryLicenseCheck()} />
+  }
+  if (licenseState === 'expired') {
+    return <PosLicenseView mode="expired" error={licenseError} onActivate={submitLicenseCode} onRetry={() => void retryLicenseCheck()} />
+  }
+
   if (!authUser && !localAccounts.length && !cloudAccounts.length) {
     if (!cloudAccountsLoaded) return <div className="auth-loading" role="status">Loading accounts…</div>
     return <AdminSetupView initialError={authError} onCreateAdmin={setUpAdmin} />
@@ -1132,6 +1256,48 @@ function LoginView({ accounts, initialError, onLogin }: {
           {(error || initialError) && <p className="auth-error" role="alert">{error || initialError}</p>}
           {isSubmitting && <p className="auth-note" role="status">Checking PIN…</p>}
         </form>
+      </section>
+    </main>
+  )
+}
+
+function PosLicenseView({ mode, error, onActivate, onRetry }: {
+  mode: 'activation' | 'expired'
+  error: string
+  onActivate: (code: string) => Promise<void>
+  onRetry: () => void
+}) {
+  const [code, setCode] = useState('')
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [submitError, setSubmitError] = useState('')
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (isSubmitting || !code.trim()) return
+    setIsSubmitting(true)
+    setSubmitError('')
+    try {
+      await onActivate(code.trim())
+    } catch (activationError) {
+      setSubmitError(activationError instanceof Error ? activationError.message : 'Could not activate this POS.')
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
+  return (
+    <main className="auth-screen">
+      <section className="auth-card" aria-labelledby="license-title">
+        <div className="auth-brand"><span className="brand-mark"><Beef size={20} /></span><span className="brand-copy"><strong>APAG BULALUHAN</strong><small>POS LICENSE</small></span></div>
+        <div className="auth-heading"><span className="eyebrow">{mode === 'expired' ? 'POS PAUSED' : 'ACTIVATE POS'}</span><h1 id="license-title">{mode === 'expired' ? 'License expired' : 'Enter license code'}</h1><p>{mode === 'expired' ? 'This POS is paused until its license is extended by the administrator.' : 'Connect to the internet and enter the license code provided by your administrator.'}</p></div>
+        <form className="auth-form" onSubmit={(event) => void submit(event)}>
+          <label htmlFor="pos-license-code">License code</label>
+          <input id="pos-license-code" value={code} onChange={(event) => setCode(event.target.value)} autoCapitalize="characters" autoComplete="off" spellCheck={false} required />
+          {submitError && <p className="auth-error" role="alert">{submitError}</p>}
+          {error && <p className="auth-error" role="alert">{error}</p>}
+          <button className="primary-small auth-submit" type="submit" disabled={isSubmitting}>{isSubmitting ? 'Activating…' : mode === 'expired' ? 'Use a new license' : 'Activate POS'}</button>
+        </form>
+        <button className="secondary-small auth-submit" type="button" onClick={onRetry}>Check license again</button>
       </section>
     </main>
   )

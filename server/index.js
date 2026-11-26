@@ -4,6 +4,7 @@ import express from 'express'
 import { MongoClient, ObjectId } from 'mongodb'
 import { join } from 'node:path'
 import { createSessionToken, hashPin, hashSessionToken, isValidLoginPin, isValidPin, isValidUsername, normalizeUsername, verifyPin } from './auth.js'
+import { createLicenseCode, hashLicenseCode, isLicenseExpired, isValidDeviceId, parseLicenseSettings } from './license.js'
 
 const app = express()
 const port = Number(process.env.PORT ?? 3000)
@@ -33,7 +34,7 @@ app.use((request, response, next) => {
   }
   if (request.method === 'OPTIONS') {
     response.set('Access-Control-Allow-Methods', 'GET,POST,DELETE,OPTIONS')
-    response.set('Access-Control-Allow-Headers', 'Content-Type')
+    response.set('Access-Control-Allow-Headers', 'Content-Type, X-Pos-Device, X-Pos-License')
     return response.sendStatus(204)
   }
   next()
@@ -128,11 +129,230 @@ function requireLandingLogin(request, response, next) {
   next()
 }
 
+function getLicenseCredentials(request) {
+  return {
+    deviceId: request.get('x-pos-device') ?? '',
+    token: request.get('x-pos-license') ?? '',
+  }
+}
+
+async function findLicenseForDevice(deviceId, token) {
+  if (!collections || !isValidDeviceId(deviceId) || !token) return null
+  return collections.licenses.findOne({
+    activations: {
+      $elemMatch: {
+        deviceId,
+        tokenHash: hashSessionToken(token),
+      },
+    },
+  })
+}
+
+async function requirePosLicense(request, response, next) {
+  if (!collections) return response.status(503).json({ error: 'License service is unavailable.' })
+  const { deviceId, token } = getLicenseCredentials(request)
+  try {
+    const license = await findLicenseForDevice(deviceId, token)
+    if (!license) return response.status(403).json({ error: 'Activate this POS with a valid license code.', licenseRequired: true })
+    if (isLicenseExpired(license)) {
+      return response.status(403).json({ error: 'This POS license has expired. Contact your administrator.', expired: true })
+    }
+    request.posLicense = license
+    next()
+  } catch (error) {
+    console.error('POS license verification failed', error)
+    response.status(500).json({ error: 'Could not verify the POS license.' })
+  }
+}
+
+function requireSuperadmin(request, response, next) {
+  return requireLandingLogin(request, response, next)
+}
+
+function publicLicense(license) {
+  return {
+    id: String(license._id),
+    name: license.name,
+    activationLimit: license.activationLimit,
+    activationCount: license.activations?.length ?? 0,
+    expiresAt: license.expiresAt,
+    active: license.active,
+    activations: (license.activations ?? []).map(({ deviceId, activatedAt, lastSeenAt }) => ({
+      deviceId,
+      activatedAt,
+      lastSeenAt,
+    })),
+  }
+}
+
 app.get('/api/health', (_request, response) => {
-  response.json({ configured: Boolean(collections), online: Boolean(collections) })
+  const configured = Boolean(collections)
+  response.set('Cache-Control', 'no-store').status(configured ? 200 : 503)
+    .json({ configured, online: configured })
 })
 
-app.get('/api/auth/accounts', async (_request, response) => {
+app.post('/api/license/activate', async (request, response) => {
+  if (!collections) return response.status(503).json({ error: 'License service is unavailable.' })
+  const code = request.body?.code
+  const deviceId = request.body?.deviceId
+  if (typeof code !== 'string' || code.length < 8 || code.length > 80 || !isValidDeviceId(deviceId)) {
+    return response.status(400).json({ error: 'Enter a valid license code.' })
+  }
+
+  try {
+    const codeHash = hashLicenseCode(code)
+    const existingLicense = await collections.licenses.findOne({ codeHash })
+    if (!existingLicense) return response.status(401).json({ error: 'License code is not valid.' })
+    if (isLicenseExpired(existingLicense)) {
+      return response.status(403).json({ error: 'This POS license has expired.', expired: true })
+    }
+
+    const deviceToken = createSessionToken()
+    const tokenHash = hashSessionToken(deviceToken)
+    const now = new Date()
+    const existingActivation = existingLicense.activations?.find((activation) => activation.deviceId === deviceId)
+    if (existingActivation) {
+      await collections.licenses.updateOne(
+        { _id: existingLicense._id, 'activations.deviceId': deviceId },
+        { $set: { 'activations.$.tokenHash': tokenHash, 'activations.$.lastSeenAt': now } },
+      )
+      response.set('Cache-Control', 'no-store').json({ deviceToken, expiresAt: existingLicense.expiresAt })
+      return
+    }
+
+    const updatedLicense = await collections.licenses.findOneAndUpdate(
+      {
+        _id: existingLicense._id,
+        active: true,
+        expiresAt: { $gt: now },
+        'activations.deviceId': { $ne: deviceId },
+        $expr: {
+          $lt: [
+            { $size: { $ifNull: ['$activations', []] } },
+            '$activationLimit',
+          ],
+        },
+      },
+      {
+        $push: {
+          activations: { deviceId, tokenHash, activatedAt: now, lastSeenAt: now },
+        },
+      },
+      { returnDocument: 'after' },
+    )
+    if (!updatedLicense) {
+      return response.status(409).json({ error: 'This license has reached its activation limit or is no longer active.' })
+    }
+    response.set('Cache-Control', 'no-store').json({ deviceToken, expiresAt: updatedLicense.expiresAt })
+  } catch (error) {
+    console.error('POS activation failed', error)
+    response.status(500).json({ error: 'Could not activate this POS.' })
+  }
+})
+
+app.get('/api/license/status', async (request, response) => {
+  if (!collections) return response.status(503).json({ error: 'License service is unavailable.' })
+  try {
+    const { deviceId, token } = getLicenseCredentials(request)
+    const license = await findLicenseForDevice(deviceId, token)
+    if (!license) return response.status(403).json({ error: 'This POS activation is not recognized.', licenseRequired: true })
+    if (isLicenseExpired(license)) {
+      return response.status(403).json({
+        error: 'This POS license has expired. Contact your administrator.',
+        expired: true,
+        expiresAt: license.expiresAt,
+      })
+    }
+    await collections.licenses.updateOne(
+      { _id: license._id, 'activations.deviceId': deviceId },
+      { $set: { 'activations.$.lastSeenAt': new Date() } },
+    )
+    response.set('Cache-Control', 'no-store').json({ active: true, expiresAt: license.expiresAt })
+  } catch (error) {
+    console.error('POS license status check failed', error)
+    response.status(500).json({ error: 'Could not check the POS license.' })
+  }
+})
+
+if (process.env.API_ONLY === 'true') {
+  app.get('/admin', requireSuperadmin, (_request, response) => {
+    response.set('Cache-Control', 'no-store')
+    response.sendFile(join(process.cwd(), 'api-public', 'admin.html'))
+  })
+}
+
+app.get('/api/superadmin/licenses', requireSuperadmin, async (_request, response) => {
+  if (!collections) return response.status(503).json({ error: 'License service is unavailable.' })
+  try {
+    const licenses = await collections.licenses.find({}).sort({ createdAt: -1 }).toArray()
+    response.set('Cache-Control', 'no-store').json({ licenses: licenses.map(publicLicense) })
+  } catch (error) {
+    console.error('License list failed', error)
+    response.status(500).json({ error: 'Could not load POS licenses.' })
+  }
+})
+
+app.post('/api/superadmin/licenses', requireSuperadmin, async (request, response) => {
+  if (!collections) return response.status(503).json({ error: 'License service is unavailable.' })
+  let settings
+  try {
+    settings = parseLicenseSettings(request.body)
+  } catch (error) {
+    return response.status(400).json({ error: error.message })
+  }
+
+  const code = createLicenseCode()
+  const license = {
+    codeHash: hashLicenseCode(code),
+    codeSuffix: code.slice(-4),
+    name: settings.name,
+    activationLimit: settings.activationLimit,
+    expiresAt: settings.expiresAt,
+    active: true,
+    activations: [],
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  }
+  try {
+    const result = await collections.licenses.insertOne(license)
+    response.status(201).json({ license: publicLicense({ ...license, _id: result.insertedId }), code })
+  } catch (error) {
+    console.error('License creation failed', error)
+    response.status(500).json({ error: 'Could not create the POS license.' })
+  }
+})
+
+app.patch('/api/superadmin/licenses/:id', requireSuperadmin, async (request, response) => {
+  if (!collections) return response.status(503).json({ error: 'License service is unavailable.' })
+  if (!ObjectId.isValid(request.params.id)) return response.status(400).json({ error: 'Invalid POS license.' })
+  const updates = {}
+  if (request.body?.expiresAt !== undefined) {
+    const expiresAt = new Date(request.body.expiresAt)
+    if (!Number.isFinite(expiresAt.getTime())) return response.status(400).json({ error: 'Enter a valid expiry date and time.' })
+    updates.expiresAt = expiresAt
+  }
+  if (request.body?.active !== undefined) {
+    if (typeof request.body.active !== 'boolean') return response.status(400).json({ error: 'Active must be true or false.' })
+    updates.active = request.body.active
+  }
+  if (!Object.keys(updates).length) return response.status(400).json({ error: 'Provide an expiry date or active state to update.' })
+  updates.updatedAt = new Date()
+
+  try {
+    const license = await collections.licenses.findOneAndUpdate(
+      { _id: new ObjectId(request.params.id) },
+      { $set: updates },
+      { returnDocument: 'after' },
+    )
+    if (!license) return response.status(404).json({ error: 'POS license not found.' })
+    response.json({ license: publicLicense(license) })
+  } catch (error) {
+    console.error('License update failed', error)
+    response.status(500).json({ error: 'Could not update the POS license.' })
+  }
+})
+
+app.get('/api/auth/accounts', requirePosLicense, async (_request, response) => {
   if (!collections) return response.status(503).json({ error: 'Authentication service is unavailable.' })
   try {
     const accounts = await collections.users.find(
@@ -153,7 +373,7 @@ if (process.env.API_ONLY === 'true') {
   })
 }
 
-app.post('/api/auth/login', async (request, response) => {
+app.post('/api/auth/login', requirePosLicense, async (request, response) => {
   if (!collections) return response.status(503).json({ error: 'Authentication service is unavailable.' })
   const inputUsername = request.body?.username
   const pin = request.body?.pin
@@ -238,7 +458,7 @@ app.post('/api/auth/login', async (request, response) => {
   }
 })
 
-app.get('/api/auth/me', requireAuth, (request, response) => {
+app.get('/api/auth/me', requirePosLicense, requireAuth, (request, response) => {
   response.json({ user: request.authUser })
 })
 
@@ -254,7 +474,7 @@ app.post('/api/auth/logout', async (request, response) => {
   }
 })
 
-app.get('/api/auth/staff', requireAuth, async (_request, response) => {
+app.get('/api/auth/staff', requirePosLicense, requireAuth, async (_request, response) => {
   if (!collections) return response.status(503).json({ error: 'Staff accounts are unavailable.' })
   try {
     const staff = await collections.users.find(
@@ -268,7 +488,7 @@ app.get('/api/auth/staff', requireAuth, async (_request, response) => {
   }
 })
 
-app.post('/api/auth/staff', requireAuth, requireAdmin, async (request, response) => {
+app.post('/api/auth/staff', requirePosLicense, requireAuth, requireAdmin, async (request, response) => {
   const displayName = typeof request.body?.displayName === 'string' ? request.body.displayName.trim() : ''
   const username = typeof request.body?.username === 'string' ? normalizeUsername(request.body.username) : ''
   const pin = request.body?.pin
@@ -294,7 +514,7 @@ app.post('/api/auth/staff', requireAuth, requireAdmin, async (request, response)
   }
 })
 
-app.delete('/api/auth/staff/:id', requireAuth, requireAdmin, async (request, response) => {
+app.delete('/api/auth/staff/:id', requirePosLicense, requireAuth, requireAdmin, async (request, response) => {
   if (!ObjectId.isValid(request.params.id)) return response.status(400).json({ error: 'Invalid staff account.' })
   const userId = new ObjectId(request.params.id)
   try {
@@ -308,7 +528,7 @@ app.delete('/api/auth/staff/:id', requireAuth, requireAdmin, async (request, res
   }
 })
 
-app.get('/api/sync', requireAuth, async (_request, response) => {
+app.get('/api/sync', requirePosLicense, requireAuth, async (_request, response) => {
   if (!collections) return response.status(503).json({ error: 'Cloud database is not configured.' })
   try {
     const [products, transactions] = await Promise.all([
@@ -322,7 +542,7 @@ app.get('/api/sync', requireAuth, async (_request, response) => {
   }
 })
 
-app.post('/api/sync', requireAuth, async (request, response) => {
+app.post('/api/sync', requirePosLicense, requireAuth, async (request, response) => {
   if (!collections) return response.status(503).json({ error: 'Cloud database is not configured.' })
   const { changes } = request.body ?? {}
   if (!Array.isArray(changes) || changes.length > 500) {
@@ -372,15 +592,18 @@ async function connectDatabase() {
     const users = database.collection('users')
     const sessions = database.collection('sessions')
     const loginAttempts = database.collection('loginAttempts')
+    const licenses = database.collection('licenses')
     await users.createIndex({ username: 1 }, { unique: true })
     await sessions.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 })
     await loginAttempts.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 })
+    await licenses.createIndex({ codeHash: 1 }, { unique: true })
     collections = {
       products: database.collection('products'),
       transactions: database.collection('transactions'),
       users,
       sessions,
       loginAttempts,
+      licenses,
     }
     console.log(`MongoDB connected: ${databaseName}`)
   } catch (error) {

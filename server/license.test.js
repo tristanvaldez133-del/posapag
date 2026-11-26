@@ -1,0 +1,27 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { createLicenseCode, hashLicenseCode, isLicenseExpired, isValidDeviceId, normalizeLicenseCode, parseLicenseSettings } from './license.js'
+
+test('license codes normalize spaces and hyphens before hashing', () => {
+  const code = createLicenseCode()
+  assert.match(code, /^APAG-[A-F0-9]{32}$/)
+  assert.equal(hashLicenseCode(code), hashLicenseCode(` ${code.toLowerCase().replace('-', ' - ')} `))
+  assert.equal(normalizeLicenseCode(' apag-1234 '), 'APAG1234')
+})
+
+test('validates activation limits and future expiry dates', () => {
+  const expiresAt = new Date(Date.now() + 60_000).toISOString()
+  assert.equal(parseLicenseSettings({ activationLimit: '3', expiresAt, name: 'POS branch' }).activationLimit, 3)
+  assert.throws(() => parseLicenseSettings({ activationLimit: 0, expiresAt }))
+  assert.throws(() => parseLicenseSettings({ activationLimit: 2, expiresAt: 'invalid' }))
+  assert.throws(() => parseLicenseSettings({ activationLimit: 2, expiresAt: new Date(0).toISOString() }))
+})
+
+test('validates device ids and treats inactive or elapsed licenses as expired', () => {
+  assert.equal(isValidDeviceId('f47ac10b-58cc-4372-a567-0e02b2c3d479'), true)
+  assert.equal(isValidDeviceId('not-a-device-id'), false)
+  const now = new Date()
+  assert.equal(isLicenseExpired({ active: true, expiresAt: new Date(now.getTime() + 1000) }, now), false)
+  assert.equal(isLicenseExpired({ active: true, expiresAt: now }, now), true)
+  assert.equal(isLicenseExpired({ active: false, expiresAt: new Date(now.getTime() + 1000) }, now), true)
+})

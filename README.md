@@ -37,6 +37,10 @@ Render hosts the API and MongoDB Atlas stores server accounts, products, and tra
 
 The Render home page prompts for the landing username and password, but that prompt protects only `/`; `/api/*` stays reachable so the APK can connect. The login selector fetches active usernames from the API, so usernames are visible to anyone who can reach the endpoint; PINs are not. Database reads and changes still require a valid POS server sign-in. Accounts created only in device-local setup are not cloud accounts. If the device loses connectivity after a cloud sign-in, queued changes sync when it reconnects; a device that was signed in locally while offline must sign in to a server account to start cloud sync. Render's free service may sleep when idle, so the first request after inactivity can take longer.
 
+### POS licenses
+
+Open `https://YOUR-SERVICE.onrender.com/admin` and sign in with the Render `LANDING_USERNAME` and `LANDING_PASSWORD`. Create a POS license with a name, activation limit, and expiry; give the generated code to the POS installer because the code is displayed only once. Each fresh installation activation consumes one use, while all activations on that license share its expiry. Extend the expiry or pause the license from the dashboard. The APK requires online activation before first use, checks license status periodically and during sync, and stays paused offline after an expiry has been confirmed. Reinstalling does not renew or reset the server-side expiry; if activation slots remain, a reinstall can consume another slot. A device that has never received the server's expiry update cannot know a later server-side change while offline; offline expiry also uses the device clock.
+
 ## Run locally
 
 ```sh
@@ -44,7 +48,7 @@ npm install
 npm run dev
 ```
 
-The development command starts Vite and the optional API. No MongoDB configuration or server is needed to use the local POS. If the cloud API is deployed, sign in with a server account to sync; otherwise, create a device-local Admin and PIN and that installation keeps its own accounts and data.
+The development command starts Vite and the optional API. Development mode skips the production license gate. No MongoDB configuration or server is needed to use the local POS. If the cloud API is deployed, activate a POS license and sign in with a server account to sync; otherwise, create a device-local Admin and PIN and that installation keeps its own accounts and data.
 
 ## Android receipt printer
 
