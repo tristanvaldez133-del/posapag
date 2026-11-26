@@ -22,7 +22,7 @@ The starter menu, inventory, and transactions are demo data. They are imported i
 Render hosts the API and MongoDB Atlas stores server accounts, products, and transactions. The Netlify site is only a static notice; do not use its URL as the APK's API address.
 
 1. Push this project to GitHub, then in Render choose **New → Blueprint** and select this repository. Render reads `render.yaml` and creates an API-only Node service.
-2. During setup, enter `MONGODB_URI` as a secret environment variable in Render. The Blueprint sets `MONGODB_DATABASE=bulaluhan_pos`, `CORS_ORIGINS`, and API-only mode. Keep the connection string in Render's server-side environment; do not put it in `VITE_*` variables or commit it.
+2. During setup, enter `MONGODB_URI`, `LANDING_USERNAME`, and `LANDING_PASSWORD` as secret environment variables in Render. The Blueprint sets `MONGODB_DATABASE=bulaluhan_pos`, `CORS_ORIGINS`, and API-only mode. Keep these values in Render's server-side environment; do not put them in `VITE_*` variables or commit them. Choose a long, new password rather than reusing one shared in chat.
 3. In MongoDB Atlas, allow connections from the outbound IP addresses for the Render service's region. Avoid allowing all IP addresses unless you understand and accept the increased exposure.
 4. Deploy the service and open `https://YOUR-SERVICE.onrender.com/api/health`. The response should show `"configured":true`.
 5. To build an APK connected to Render, set the API URL for the build in PowerShell, then sync the Android project:
@@ -34,7 +34,7 @@ Render hosts the API and MongoDB Atlas stores server accounts, products, and tra
 
    Open `android` in Android Studio and build the APK. The APK uses this public HTTPS API URL; `localhost` would point back to the phone, not Render. The app keeps local data available offline and queues product/sale changes for synchronization when it reconnects.
 
-The Android app asks for a username and PIN; the API does not publish an account list. Anyone can reach the public API URL, but database reads and changes require a valid server sign-in. Accounts created only in device-local setup are not cloud accounts. If the device loses connectivity after a cloud sign-in, queued changes sync when it reconnects; a device that was signed in locally while offline must sign in to a server account to start cloud sync. Render's free service may sleep when idle, so the first request after inactivity can take longer.
+The Render home page prompts for the landing username and password, but that prompt protects only `/`; `/api/*` stays reachable so the APK can connect. Database reads and changes still require a valid POS server sign-in, and the API does not publish an account list. Accounts created only in device-local setup are not cloud accounts. If the device loses connectivity after a cloud sign-in, queued changes sync when it reconnects; a device that was signed in locally while offline must sign in to a server account to start cloud sync. Render's free service may sleep when idle, so the first request after inactivity can take longer.
 
 ## Run locally
 

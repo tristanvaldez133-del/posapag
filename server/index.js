@@ -1,4 +1,5 @@
 import 'dotenv/config'
+import { timingSafeEqual } from 'node:crypto'
 import express from 'express'
 import { MongoClient, ObjectId } from 'mongodb'
 import { join } from 'node:path'
@@ -93,12 +94,47 @@ function requireAdmin(request, response, next) {
   next()
 }
 
+function challengeLandingLogin(response) {
+  response.set('WWW-Authenticate', 'Basic realm="APAG POS", charset="UTF-8"')
+  return response.status(401).type('text/plain').send('Authentication required.')
+}
+
+function matchesSecret(value, expected) {
+  const valueBytes = Buffer.from(value)
+  const expectedBytes = Buffer.from(expected)
+  return valueBytes.length === expectedBytes.length && timingSafeEqual(valueBytes, expectedBytes)
+}
+
+function requireLandingLogin(request, response, next) {
+  const expectedUsername = process.env.LANDING_USERNAME
+  const expectedPassword = process.env.LANDING_PASSWORD
+  if (!expectedUsername || !expectedPassword) {
+    return response.status(503).type('text/plain').send('Homepage login is not configured.')
+  }
+
+  const authorization = request.get('authorization') ?? ''
+  const match = /^Basic\s+([A-Za-z0-9+/]+={0,2})$/i.exec(authorization)
+  if (!match) return challengeLandingLogin(response)
+
+  const credentials = Buffer.from(match[1], 'base64').toString('utf8')
+  const separator = credentials.indexOf(':')
+  if (separator < 0) return challengeLandingLogin(response)
+
+  const username = credentials.slice(0, separator)
+  const password = credentials.slice(separator + 1)
+  if (!matchesSecret(username, expectedUsername) || !matchesSecret(password, expectedPassword)) {
+    return challengeLandingLogin(response)
+  }
+  next()
+}
+
 app.get('/api/health', (_request, response) => {
   response.json({ configured: Boolean(collections), online: Boolean(collections) })
 })
 
 if (process.env.API_ONLY === 'true') {
-  app.get('/', (_request, response) => {
+  app.get('/', requireLandingLogin, (_request, response) => {
+    response.set('Cache-Control', 'no-store')
     response.type('text/plain').send('APAG POS API is running. Use the Android app.')
   })
 }

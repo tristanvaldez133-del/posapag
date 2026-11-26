@@ -11,7 +11,7 @@
     "build:api": "node --check server/index.js && node --check netlify/functions/api.mjs",
     "lint": "oxlint",
     "preview": "vite preview",
-    "test:auth": "node --test server/auth.test.js",
+    "test:auth": "node --test server/auth.test.js server/landing-auth.test.js",
     "test:local-auth": "node --experimental-strip-types --test tests/localAuth.test.mjs",
     "seed:admin": "node server/seed-admin.js",
     "start": "node server/index.js",
