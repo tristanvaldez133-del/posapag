@@ -132,6 +132,20 @@ app.get('/api/health', (_request, response) => {
   response.json({ configured: Boolean(collections), online: Boolean(collections) })
 })
 
+app.get('/api/auth/accounts', async (_request, response) => {
+  if (!collections) return response.status(503).json({ error: 'Authentication service is unavailable.' })
+  try {
+    const accounts = await collections.users.find(
+      { active: true, role: { $in: ['admin', 'staff'] } },
+      { projection: { _id: 0, username: 1 } },
+    ).sort({ username: 1 }).toArray()
+    response.set('Cache-Control', 'no-store').json({ accounts })
+  } catch (error) {
+    console.error('Login username list failed', error)
+    response.status(500).json({ error: 'Could not load login usernames.' })
+  }
+})
+
 if (process.env.API_ONLY === 'true') {
   app.get('/', requireLandingLogin, (_request, response) => {
     response.set('Cache-Control', 'no-store')

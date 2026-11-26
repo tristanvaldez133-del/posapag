@@ -15,7 +15,10 @@ export type CloudChange = {
   record?: CloudRecord
 }
 
-const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '')
+const apiBaseUrl = (
+  import.meta.env.VITE_API_BASE_URL ||
+  (import.meta.env.PROD ? 'https://posapag.onrender.com' : '')
+).replace(/\/+$/, '')
 
 export class CloudApiError extends Error {
   readonly status: number
@@ -51,8 +54,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T
 }
 
-export async function fetchCloudHealth() {
-  return request<{ configured: boolean; online: boolean }>('/api/health')
+export async function fetchCloudAccounts() {
+  const response = await request<{ accounts: Array<{ username: string }> }>('/api/auth/accounts')
+  return response.accounts
 }
 
 export async function signInToCloud(username: string, pin: string) {
