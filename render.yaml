@@ -3,7 +3,7 @@ services:
     name: apag-pos-api
     runtime: node
     plan: free
-    buildCommand: npm ci
+    buildCommand: npm ci --omit=dev && npm run build:api
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:

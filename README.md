@@ -21,11 +21,12 @@ The starter menu, inventory, and transactions are demo data. They are imported i
 
 Render hosts the API and MongoDB Atlas stores server accounts, products, and transactions. The Netlify site is only a static notice; do not use its URL as the APK's API address.
 
-1. Push this project to GitHub, then in Render choose **New → Blueprint** and select this repository. Render reads `render.yaml` and creates an API-only Node service.
+1. Push this project to GitHub, then in Render choose **New → Blueprint** and select this repository. Render reads `render.yaml` and creates an API-only Node service. The build command installs production dependencies and checks the API; it does not build the Vite website.
 2. During setup, enter `MONGODB_URI`, `LANDING_USERNAME`, and `LANDING_PASSWORD` as secret environment variables in Render. The Blueprint sets `MONGODB_DATABASE=bulaluhan_pos`, `CORS_ORIGINS`, and API-only mode. Keep these values in Render's server-side environment; do not put them in `VITE_*` variables or commit them. Choose a long, new password rather than reusing one shared in chat.
-3. In MongoDB Atlas, allow connections from the outbound IP addresses for the Render service's region. Avoid allowing all IP addresses unless you understand and accept the increased exposure.
-4. Deploy the service and open `https://YOUR-SERVICE.onrender.com/api/health`. The response should show `"configured":true`.
-5. To build an APK connected to Render, set the API URL for the build in PowerShell, then sync the Android project:
+3. If configuring an existing manual Render service instead of a Blueprint, set **Build Command** to `npm ci --omit=dev && npm run build:api` and **Start Command** to `npm start`.
+4. In MongoDB Atlas, allow connections from the outbound IP addresses for the Render service's region. Avoid allowing all IP addresses unless you understand and accept the increased exposure.
+5. Deploy the service and open `https://YOUR-SERVICE.onrender.com/api/health`. The response should show `"configured":true`.
+6. To build an APK connected to Render, set the API URL for the build in PowerShell, then sync the Android project:
 
    ```powershell
    $env:VITE_API_BASE_URL = "https://YOUR-SERVICE.onrender.com"
