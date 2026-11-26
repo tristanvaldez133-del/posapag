@@ -51,9 +51,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T
 }
 
-export async function fetchCloudAccounts() {
-  const response = await request<{ accounts: Array<{ username: string; displayName: string }> }>('/api/auth/accounts')
-  return response.accounts
+export async function fetchCloudHealth() {
+  return request<{ configured: boolean; online: boolean }>('/api/health')
 }
 
 export async function signInToCloud(username: string, pin: string) {

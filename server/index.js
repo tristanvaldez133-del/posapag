@@ -11,7 +11,6 @@ const databaseName = process.env.MONGODB_DATABASE ?? 'bulaluhan_pos'
 const client = mongoUri ? new MongoClient(mongoUri) : null
 const sessionLifetimeMs = 12 * 60 * 60 * 1000
 const failedLoginWindowMs = 15 * 60 * 1000
-const loginAttempts = new Map()
 let collections
 
 app.use((request, _response, next) => {
@@ -98,20 +97,6 @@ app.get('/api/health', (_request, response) => {
   response.json({ configured: Boolean(collections), online: Boolean(collections) })
 })
 
-app.get('/api/auth/accounts', async (_request, response) => {
-  if (!collections) return response.status(503).json({ error: 'Authentication service is unavailable.' })
-  try {
-    const accounts = await collections.users.find(
-      { active: true, role: { $in: ['admin', 'staff'] } },
-      { projection: { _id: 0, username: 1, displayName: 1 } },
-    ).sort({ displayName: 1, username: 1 }).toArray()
-    response.set('Cache-Control', 'no-store').json({ accounts })
-  } catch (error) {
-    console.error('Login account list failed', error)
-    response.status(500).json({ error: 'Could not load login accounts.' })
-  }
-})
-
 app.post('/api/auth/login', async (request, response) => {
   if (!collections) return response.status(503).json({ error: 'Authentication service is unavailable.' })
   const inputUsername = request.body?.username
@@ -125,27 +110,62 @@ app.post('/api/auth/login', async (request, response) => {
     return response.status(400).json({ error: 'Enter a valid username and PIN.' })
   }
 
-  const now = Date.now()
-  const attemptKey = `${request.ip}:${username}`
-  const attempt = loginAttempts.get(attemptKey)
-  if (attempt?.blockedUntil > now) {
-    return response.status(429).json({ error: 'Too many failed sign-in attempts. Try again in 15 minutes.' })
-  }
-  if (attempt?.blockedUntil && attempt.blockedUntil <= now) loginAttempts.delete(attemptKey)
-
   try {
+    const now = Date.now()
+    const attemptKey = hashSessionToken(`${request.ip}:${username}`)
+    const expiredWindow = {
+      $lte: [{ $ifNull: ['$windowStartedAt', new Date(0)] }, new Date(now - failedLoginWindowMs)],
+    }
+    const attempt = await collections.loginAttempts.findOneAndUpdate(
+      { _id: attemptKey },
+      [
+        {
+          $set: {
+            windowStartedAt: {
+              $cond: [
+                expiredWindow,
+                new Date(now),
+                '$windowStartedAt',
+              ],
+            },
+            failures: {
+              $cond: [
+                expiredWindow,
+                1,
+                { $add: [{ $ifNull: ['$failures', 0] }, 1] },
+              ],
+            },
+          },
+        },
+        {
+          $set: {
+            blockedUntil: {
+              $cond: [
+                { $gte: ['$failures', 5] },
+                { $add: ['$windowStartedAt', failedLoginWindowMs] },
+                null,
+              ],
+            },
+            expiresAt: { $add: ['$windowStartedAt', failedLoginWindowMs] },
+          },
+        },
+      ],
+      { upsert: true, returnDocument: 'after' },
+    )
+    if (!attempt || typeof attempt.failures !== 'number') {
+      throw new Error('Could not read the recorded sign-in attempt count.')
+    }
+    if (attempt.failures > 5) {
+      return response.status(429).json({ error: 'Too many failed sign-in attempts. Try again in 15 minutes.' })
+    }
+
     const user = await collections.users.findOne({ username, active: true })
     const pinIsValid = user && typeof user.pinHash === 'string' && await verifyPin(pin, user.pinHash)
     if (!pinIsValid) {
-      const recentAttempt = loginAttempts.get(attemptKey)
-      const inWindow = recentAttempt && now - recentAttempt.windowStartedAt < failedLoginWindowMs
-      const failures = inWindow ? recentAttempt.failures + 1 : 1
-      const windowStartedAt = inWindow ? recentAttempt.windowStartedAt : now
-      loginAttempts.set(attemptKey, { failures, windowStartedAt, blockedUntil: failures >= 5 ? now + failedLoginWindowMs : 0 })
       return response.status(401).json({ error: 'Invalid username or PIN.' })
     }
 
-    loginAttempts.delete(attemptKey)
+    await collections.loginAttempts.deleteOne({ _id: attemptKey })
     const token = createSessionToken()
     const expiresAt = new Date(Date.now() + sessionLifetimeMs)
     await collections.sessions.insertOne({
@@ -295,13 +315,16 @@ async function connectDatabase() {
     const database = client.db(databaseName)
     const users = database.collection('users')
     const sessions = database.collection('sessions')
+    const loginAttempts = database.collection('loginAttempts')
     await users.createIndex({ username: 1 }, { unique: true })
     await sessions.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 })
+    await loginAttempts.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 })
     collections = {
       products: database.collection('products'),
       transactions: database.collection('transactions'),
       users,
       sessions,
+      loginAttempts,
     }
     console.log(`MongoDB connected: ${databaseName}`)
   } catch (error) {

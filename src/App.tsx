@@ -7,7 +7,7 @@ import {
   Printer, RefreshCw,
 } from 'lucide-react'
 import { clearPendingCloudChanges, queueCloudChange, readPendingCloudChanges, readRecords, writeRecords } from './database'
-import { CloudApiError, createCloudStaff, fetchCloudAccounts, readCloudData, readCloudStaff, removeCloudStaff as deleteCloudStaff, signInToCloud, signOutFromCloud, writeCloudChanges } from './cloud'
+import { CloudApiError, createCloudStaff, fetchCloudHealth, readCloudData, readCloudStaff, removeCloudStaff as deleteCloudStaff, signInToCloud, signOutFromCloud, writeCloudChanges } from './cloud'
 import { authenticateLocalAccount, cacheCloudAccount, createLocalAccount, getLocalAccounts, publicLocalAccount, removeLocalStaff, type LocalAccount, type LocalAccountInput, type LocalAccountRole } from './localAuth'
 import { androidPrinterAvailable, discoverNetworkPrinters, listPrinters, printReceipt, requestPrinterPermission, savePrinterTarget, savedPrinterTarget, type PrinterDevice, type Receipt } from './printer'
 import type { PrintTarget } from '@devlas/capacitor-thermal-printer'
@@ -18,7 +18,6 @@ type View = 'POS' | 'Analytics' | 'Manage Products' | 'Inventory' | 'Transaction
 type UserRole = LocalAccountRole
 type AuthUser = Omit<LocalAccount, 'pinHash'>
 type StaffAccount = AuthUser
-type LoginAccount = Pick<AuthUser, 'username' | 'displayName'>
 type Product = { id: number; name: string; price: number; cost: number; category: Category; emoji: string; image?: string; available: boolean }
 type NewProductDetails = Pick<Product, 'name' | 'category' | 'price' | 'cost'> & { image?: string }
 type CartLine = { product: Product; quantity: number }
@@ -295,8 +294,8 @@ function App() {
   const [notice, setNotice] = useState('')
   const [databaseReady, setDatabaseReady] = useState(false)
   const [databaseError, setDatabaseError] = useState('')
-  const [cloudAccounts, setCloudAccounts] = useState<LoginAccount[]>([])
-  const [cloudAccountsLoaded, setCloudAccountsLoaded] = useState(false)
+  const [cloudConfigured, setCloudConfigured] = useState(false)
+  const [cloudHealthLoaded, setCloudHealthLoaded] = useState(false)
   const [cloudStaff, setCloudStaff] = useState<StaffAccount[]>([])
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('offline')
   const [isCloudAuthenticated, setIsCloudAuthenticated] = useState(false)
@@ -314,14 +313,14 @@ function App() {
 
   useEffect(() => {
     let active = true
-    void fetchCloudAccounts()
-      .then((accounts) => { if (active) setCloudAccounts(accounts) })
+    void fetchCloudHealth()
+      .then((health) => { if (active) setCloudConfigured(health.configured) })
       .catch((error: unknown) => {
         if (error instanceof CloudApiError && error.status !== 0 && error.status !== 503) {
-          console.error('Could not load cloud accounts', error)
+          console.error('Could not check cloud service', error)
         }
       })
-      .finally(() => { if (active) setCloudAccountsLoaded(true) })
+      .finally(() => { if (active) setCloudHealthLoaded(true) })
     return () => { active = false }
   }, [])
 
@@ -742,14 +741,12 @@ function App() {
     setCashReceived('')
   }
 
-  if (!authUser && !localAccounts.length && !cloudAccounts.length) {
-    if (!cloudAccountsLoaded) return <div className="auth-loading" role="status">Checking cloud accounts…</div>
+  if (!authUser && !localAccounts.length) {
+    if (!cloudHealthLoaded) return <div className="auth-loading" role="status">Checking cloud service…</div>
+    if (cloudConfigured) return <LoginView initialError={authError} onLogin={signIn} />
     return <AdminSetupView initialError={authError} onCreateAdmin={setUpAdmin} />
   }
-  const loginAccounts = [...new Map(
-    [...localAccounts, ...cloudAccounts].map((account) => [account.username, account]),
-  ).values()]
-  if (!authUser) return <LoginView accounts={loginAccounts} initialError={authError} onLogin={signIn} />
+  if (!authUser) return <LoginView initialError={authError} onLogin={signIn} />
   if (!databaseReady) return <div className="auth-loading" role={databaseError ? 'alert' : 'status'}>{databaseError || 'Loading POS data…'}{databaseError && <button className="secondary-small" onClick={signOut}>Sign out</button>}</div>
 
   return (
@@ -1043,8 +1040,7 @@ function AdminSetupView({ initialError, onCreateAdmin }: {
   )
 }
 
-function LoginView({ accounts, initialError, onLogin }: {
-  accounts: LoginAccount[]
+function LoginView({ initialError, onLogin }: {
   initialError: string
   onLogin: (username: string, pin: string) => Promise<void>
 }) {
@@ -1108,14 +1104,11 @@ function LoginView({ accounts, initialError, onLogin }: {
     <main className="auth-screen">
       <section className="auth-card" aria-labelledby="login-title">
         <div className="auth-brand"><span className="brand-mark"><Beef size={20} /></span><span className="brand-copy"><strong>APAG BULALUHAN</strong><small>POINT OF SALE</small></span></div>
-        <div className="auth-heading"><span className="eyebrow">WELCOME BACK</span><h1 id="login-title">Sign in to continue</h1><p>Choose your account and enter its 4-digit PIN.</p></div>
+        <div className="auth-heading"><span className="eyebrow">WELCOME BACK</span><h1 id="login-title">Sign in to continue</h1><p>Enter your account username and 4-digit PIN.</p></div>
         <p className="auth-note auth-local-note">Use your server account to sync sales and menu data. Device-local accounts work only on this installation.</p>
         <form className="auth-form" onSubmit={(event) => { event.preventDefault(); void attemptLogin(pin) }}>
           <label htmlFor="login-username">Username</label>
-          <select id="login-username" value={username} onChange={(event) => { setUsername(event.target.value); setError(''); clearPinError() }} disabled={isSubmitting || pinError} required>
-            <option value="" disabled>Choose an account</option>
-            {accounts.map((account) => <option key={account.username} value={account.username}>{account.displayName} ({account.username})</option>)}
-          </select>
+          <input id="login-username" value={username} onChange={(event) => { setUsername(event.target.value); setError(''); clearPinError() }} autoComplete="username" autoCapitalize="none" spellCheck={false} minLength={3} maxLength={30} pattern="[a-zA-Z0-9._-]+" disabled={isSubmitting || pinError} required />
           <label htmlFor="login-pin">PIN</label>
           <div className={`pin-entry ${pinError ? 'pin-entry-error' : ''}`}>
             <div className="pin-slots" aria-hidden="true">

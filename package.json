@@ -8,6 +8,7 @@
     "dev:api": "node --watch server/index.js",
     "dev:client": "vite",
     "build": "tsc -b && vite build",
+    "build:api": "node --check server/index.js && node --check netlify/functions/api.mjs",
     "lint": "oxlint",
     "preview": "vite preview",
     "test:auth": "node --test server/auth.test.js",

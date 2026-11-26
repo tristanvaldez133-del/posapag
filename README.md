@@ -17,15 +17,15 @@ A responsive, offline-capable restaurant register and kitchen manager built with
 
 The starter menu, inventory, and transactions are demo data. They are imported into IndexedDB on first run. Local product edits and transactions survive page reloads. Device-local accounts and PIN hashes stay on that device. Products and transactions sync between devices only after deploying/configuring the cloud API and signing in with a server account. Local role checks are not a substitute for server-enforced security, and anyone with control of the device or its app storage may be able to bypass them.
 
-## Deploy the cloud API and web app to Netlify
+## Deploy the cloud API to Netlify
 
-The web app is a static Vite site. Netlify Functions hosts the API, and MongoDB Atlas stores server accounts, products, and transactions.
+This Netlify site serves the API only; it does not host the POS website or its account-selection screen. The POS interface is inside the Android app, and MongoDB Atlas stores server accounts, products, and transactions.
 
 1. Push this project to a Git provider and import it in Netlify using **Add new site → Import an existing project**. Netlify reads the build and function settings from `netlify.toml`.
 2. In the Netlify site’s environment variables, set `MONGODB_URI` to the MongoDB Atlas connection string and `MONGODB_DATABASE` to `bulaluhan_pos`. Keep the connection string in Netlify’s server-side environment only; do not put it in `VITE_*` variables or commit it.
-3. Set `CORS_ORIGINS` to `https://localhost,capacitor://localhost` so the Android WebView can call the API. Same-site web requests do not need CORS.
+3. Set `CORS_ORIGINS` to `https://localhost,capacitor://localhost` so the Android WebView can call the API.
 4. Confirm MongoDB Atlas network access permits connections from the deployed function environment. Use a static egress IP option if your Atlas IP allowlist requires one.
-5. Deploy the site and open `https://YOUR-SITE.netlify.app/api/health`. The response should show `"configured":true`.
+5. Disable Netlify Edge Access/deploy protection for this API site. That platform login blocks the APK too; POS accounts are checked by the API instead. Deploy the site and open `https://YOUR-SITE.netlify.app/api/health`. The response should show `"configured":true`.
 6. To build an APK connected to that site, set the API URL for the build in PowerShell, then sync the Android project:
 
    ```powershell
@@ -35,7 +35,7 @@ The web app is a static Vite site. Netlify Functions hosts the API, and MongoDB 
 
    Open `android` in Android Studio and build the APK. The APK uses this public HTTPS API URL; `localhost` would point back to the phone, not Netlify. The app keeps local data available offline and queues product/sale changes for synchronization when it reconnects.
 
-The Android app signs into the existing server account with its username and PIN. Accounts created only in the device-local setup are not cloud accounts. If the device loses connectivity after a cloud sign-in, queued changes sync when it reconnects; a device that was signed in locally while offline must sign in to a server account to start cloud sync.
+The Android app asks for a username and PIN; the API does not publish an account list. Anyone can reach the public API URL, but database reads and changes require a valid server sign-in. Accounts created only in device-local setup are not cloud accounts. If the device loses connectivity after a cloud sign-in, queued changes sync when it reconnects; a device that was signed in locally while offline must sign in to a server account to start cloud sync.
 
 ## Run locally
 
@@ -54,7 +54,7 @@ Run `npm run android:sync`, then open the `android` project in Android Studio to
 
 ## Local accounts and offline data
 
-- Without cloud accounts configured, the first launch displays Admin setup. Choose an Admin name, username, and four-digit PIN; then sign in with that local account.
+- If the API reports a configured database and the device has no local accounts, the first launch asks for a server username and PIN. Without a configured cloud API, the first launch displays Admin setup. Choose an Admin name, username, and four-digit PIN; then sign in with that local account.
 - Admins can add or remove Staff accounts in the Staff section. PINs are hashed before being saved; the app does not store PINs as plain text.
 - Device-local accounts are specific to the current browser or Android installation. When cloud sync is configured, server accounts and POS data are shared through MongoDB; local-only accounts do not sync.
 - Sign-in and sales entry work without internet. Device storage can be lost if app/browser data is cleared, the app is uninstalled, or the device fails. Keep separate backups of important sales data.
