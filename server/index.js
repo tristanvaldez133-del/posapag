@@ -7,6 +7,7 @@ import { createSessionToken, hashPin, hashSessionToken, isValidLoginPin, isValid
 import { createLicenseCode, hashLicenseCode, isLicenseExpired, isValidDeviceId, parseLicenseSettings } from './license.js'
 
 const app = express()
+app.set('trust proxy', 1)
 const port = Number(process.env.PORT ?? 3000)
 const mongoUri = process.env.MONGODB_URI
 const databaseName = process.env.MONGODB_DATABASE ?? 'bulaluhan_pos'
@@ -169,6 +170,38 @@ function requireSuperadmin(request, response, next) {
   return requireLandingLogin(request, response, next)
 }
 
+async function incrementFailedAttempts(attemptKey, maxAttempts) {
+  const now = Date.now()
+  const expiredWindow = {
+    $lte: [{ $ifNull: ['$windowStartedAt', new Date(0)] }, new Date(now - failedLoginWindowMs)],
+  }
+  const attempt = await collections.loginAttempts.findOneAndUpdate(
+    { _id: attemptKey },
+    [
+      {
+        $set: {
+          windowStartedAt: {
+            $cond: [expiredWindow, new Date(now), '$windowStartedAt'],
+          },
+          failures: {
+            $cond: [
+              expiredWindow,
+              1,
+              { $add: [{ $ifNull: ['$failures', 0] }, 1] },
+            ],
+          },
+        },
+      },
+      { $set: { expiresAt: { $add: ['$windowStartedAt', failedLoginWindowMs] } } },
+    ],
+    { upsert: true, returnDocument: 'after' },
+  )
+  if (!attempt || typeof attempt.failures !== 'number') {
+    throw new Error('Could not read the recorded failed-attempt count.')
+  }
+  return attempt.failures > maxAttempts
+}
+
 function publicLicense(license) {
   return {
     id: String(license._id),
@@ -195,14 +228,19 @@ app.post('/api/license/activate', async (request, response) => {
   if (!collections) return response.status(503).json({ error: 'License service is unavailable.' })
   const code = request.body?.code
   const deviceId = request.body?.deviceId
-  if (typeof code !== 'string' || code.length < 8 || code.length > 80 || !isValidDeviceId(deviceId)) {
-    return response.status(400).json({ error: 'Enter a valid license code.' })
+  if (!isValidLicenseCode(code) || !isValidDeviceId(deviceId)) {
+    return response.status(400).json({ error: 'Enter a valid 10-character license code.' })
   }
 
   try {
+    const attemptKey = hashSessionToken(`license:${request.ip}`)
+    if (await incrementFailedAttempts(attemptKey, 10)) {
+      return response.status(429).json({ error: 'Too many invalid license attempts. Try again in 15 minutes.' })
+    }
     const codeHash = hashLicenseCode(code)
     const existingLicense = await collections.licenses.findOne({ codeHash })
     if (!existingLicense) return response.status(401).json({ error: 'License code is not valid.' })
+    await collections.loginAttempts.deleteOne({ _id: attemptKey })
     if (isLicenseExpired(existingLicense)) {
       return response.status(403).json({ error: 'This POS license has expired.', expired: true })
     }
@@ -387,51 +425,8 @@ app.post('/api/auth/login', requirePosLicense, async (request, response) => {
   }
 
   try {
-    const now = Date.now()
     const attemptKey = hashSessionToken(`${request.ip}:${username}`)
-    const expiredWindow = {
-      $lte: [{ $ifNull: ['$windowStartedAt', new Date(0)] }, new Date(now - failedLoginWindowMs)],
-    }
-    const attempt = await collections.loginAttempts.findOneAndUpdate(
-      { _id: attemptKey },
-      [
-        {
-          $set: {
-            windowStartedAt: {
-              $cond: [
-                expiredWindow,
-                new Date(now),
-                '$windowStartedAt',
-              ],
-            },
-            failures: {
-              $cond: [
-                expiredWindow,
-                1,
-                { $add: [{ $ifNull: ['$failures', 0] }, 1] },
-              ],
-            },
-          },
-        },
-        {
-          $set: {
-            blockedUntil: {
-              $cond: [
-                { $gte: ['$failures', 5] },
-                { $add: ['$windowStartedAt', failedLoginWindowMs] },
-                null,
-              ],
-            },
-            expiresAt: { $add: ['$windowStartedAt', failedLoginWindowMs] },
-          },
-        },
-      ],
-      { upsert: true, returnDocument: 'after' },
-    )
-    if (!attempt || typeof attempt.failures !== 'number') {
-      throw new Error('Could not read the recorded sign-in attempt count.')
-    }
-    if (attempt.failures > 5) {
+    if (await incrementFailedAttempts(attemptKey, 5)) {
       return response.status(429).json({ error: 'Too many failed sign-in attempts. Try again in 15 minutes.' })
     }
 

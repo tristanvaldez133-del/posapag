@@ -1,11 +1,19 @@
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash, randomInt } from 'node:crypto'
+
+const licenseAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 
 export function normalizeLicenseCode(code) {
   return code.trim().toUpperCase().replace(/[\s-]/g, '')
 }
 
 export function createLicenseCode() {
-  return `APAG-${randomBytes(16).toString('hex').toUpperCase()}`
+  return Array.from({ length: 10 }, () => licenseAlphabet[randomInt(licenseAlphabet.length)]).join('')
+}
+
+export function isValidLicenseCode(code) {
+  if (typeof code !== 'string') return false
+  const normalized = normalizeLicenseCode(code)
+  return /^[A-HJ-NP-Z2-9]{10}$/.test(normalized) || /^APAG[A-F0-9]{32}$/.test(normalized)
 }
 
 export function hashLicenseCode(code) {

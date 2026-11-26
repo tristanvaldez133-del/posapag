@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createLicenseCode, hashLicenseCode, isLicenseExpired, isValidDeviceId, normalizeLicenseCode, parseLicenseSettings } from './license.js'
+import { createLicenseCode, hashLicenseCode, isLicenseExpired, isValidDeviceId, isValidLicenseCode, normalizeLicenseCode, parseLicenseSettings } from './license.js'
 
 test('license codes normalize spaces and hyphens before hashing', () => {
   const code = createLicenseCode()
-  assert.match(code, /^APAG-[A-F0-9]{32}$/)
+  assert.match(code, /^[A-HJ-NP-Z2-9]{10}$/)
   assert.equal(hashLicenseCode(code), hashLicenseCode(` ${code.toLowerCase().replace('-', ' - ')} `))
   assert.equal(normalizeLicenseCode(' apag-1234 '), 'APAG1234')
+  assert.equal(isValidLicenseCode(code), true)
+  assert.equal(isValidLicenseCode('APAG-0123456789ABCDEF0123456789ABCDEF'), true)
+  assert.equal(isValidLicenseCode('SHORT'), false)
 })
 
 test('validates activation limits and future expiry dates', () => {
