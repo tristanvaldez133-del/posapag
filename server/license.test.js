@@ -22,14 +22,22 @@ test('validates activation limits and future expiry dates', () => {
 
 test('encrypts license codes for storage and rejects modified ciphertext', () => {
   const code = createLicenseCode()
-  const secret = Buffer.alloc(32, 7).toString('base64')
-  const encrypted = encryptLicenseCode(code, secret)
-  assert.notEqual(encrypted, code)
-  assert.equal(decryptLicenseCode(encrypted, secret), code)
+  const secrets = [
+    Buffer.alloc(32, 7).toString('base64'),
+    Buffer.alloc(32, 8).toString('hex'),
+    'render-generated-secret-with-enough-random-characters-0123456789',
+  ]
+  for (const secret of secrets) {
+    const encrypted = encryptLicenseCode(code, secret)
+    assert.notEqual(encrypted, code)
+    assert.equal(decryptLicenseCode(encrypted, secret), code)
+  }
+  const encrypted = encryptLicenseCode(code, secrets[0])
   const [nonce, tag, ciphertext] = encrypted.split('.')
   const alteredTag = `${tag.slice(0, -1)}${tag.endsWith('A') ? 'B' : 'A'}`
-  assert.throws(() => decryptLicenseCode(`${nonce}.${alteredTag}.${ciphertext}`, secret))
+  assert.throws(() => decryptLicenseCode(`${nonce}.${alteredTag}.${ciphertext}`, secrets[0]))
   assert.throws(() => encryptLicenseCode(code, ''))
+  assert.throws(() => encryptLicenseCode(code, 'short'))
 })
 
 test('validates device ids and treats inactive or elapsed licenses as expired', () => {

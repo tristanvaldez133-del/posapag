@@ -25,13 +25,13 @@ function getEncryptionKey(secret) {
     throw new Error('Set LICENSE_ENCRYPTION_KEY in the Render environment before creating licenses.')
   }
   const value = secret.trim()
-  const key = /^[a-f\d]{64}$/i.test(value)
-    ? Buffer.from(value, 'hex')
-    : Buffer.from(value, 'base64')
-  if (key.length !== 32) {
-    throw new Error('LICENSE_ENCRYPTION_KEY must encode exactly 32 random bytes.')
+  if (/^[a-f\d]{64}$/i.test(value)) return Buffer.from(value, 'hex')
+  const decoded = Buffer.from(value, 'base64')
+  if (decoded.length === 32) return decoded
+  if (value.length < 32) {
+    throw new Error('LICENSE_ENCRYPTION_KEY must be at least 32 characters or encode exactly 32 random bytes.')
   }
-  return key
+  return createHash('sha256').update(value, 'utf8').digest()
 }
 
 export function encryptLicenseCode(code, secret) {
