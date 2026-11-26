@@ -282,7 +282,14 @@ app.post('/api/sync', requireAuth, async (request, response) => {
   }
 })
 
-if (client) {
+let databaseInitialization
+
+async function connectDatabase() {
+  if (!client) {
+    console.warn('MONGODB_URI is not set. Authentication and cloud sync are unavailable; sign-in is disabled.')
+    return
+  }
+
   try {
     await client.connect()
     const database = client.db(databaseName)
@@ -300,8 +307,11 @@ if (client) {
   } catch (error) {
     console.error('MongoDB connection failed. The POS will remain available for local development.', error)
   }
-} else {
-  console.warn('MONGODB_URI is not set. Authentication and cloud sync are unavailable; sign-in is disabled.')
+}
+
+function initializeDatabase() {
+  if (!databaseInitialization) databaseInitialization = connectDatabase()
+  return databaseInitialization
 }
 
 if (process.env.NODE_ENV === 'production' && !process.env.NETLIFY) {
@@ -310,8 +320,10 @@ if (process.env.NODE_ENV === 'production' && !process.env.NETLIFY) {
   app.use((_request, response) => response.sendFile(join(distPath, 'index.html')))
 }
 
-export { app }
+export { app, initializeDatabase }
 
 if (!process.env.NETLIFY) {
-  app.listen(port, () => console.log(`Bulaluhan API listening on http://localhost:${port}`))
+  void initializeDatabase().then(() => {
+    app.listen(port, () => console.log(`Bulaluhan API listening on http://localhost:${port}`))
+  })
 }

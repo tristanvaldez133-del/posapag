@@ -1,4 +1,9 @@
 import serverless from 'serverless-http'
-import { app } from '../../server/index.js'
+import { app, initializeDatabase } from '../../server/index.js'
 
-export const handler = serverless(app)
+const handleRequest = serverless(app)
+
+export async function handler(event, context) {
+  await initializeDatabase()
+  return handleRequest(event, context)
+}
