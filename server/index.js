@@ -314,12 +314,10 @@ app.get('/api/license/status', async (request, response) => {
   }
 })
 
-if (process.env.API_ONLY === 'true') {
-  app.get('/admin', requireSuperadmin, (_request, response) => {
-    response.set('Cache-Control', 'no-store')
-    response.sendFile(join(process.cwd(), 'api-public', 'admin.html'))
-  })
-}
+app.get('/admin', requireSuperadmin, (_request, response) => {
+  response.set('Cache-Control', 'no-store')
+  response.sendFile(join(process.cwd(), 'api-public', 'admin.html'))
+})
 
 app.get('/api/superadmin/licenses', requireSuperadmin, async (_request, response) => {
   if (!collections) return response.status(503).json({ error: 'License service is unavailable.' })

@@ -19,11 +19,11 @@ The starter menu, inventory, and transactions are demo data. They are imported i
 
 ## Deploy the cloud API to Render
 
-Render hosts the API and MongoDB Atlas stores server accounts, products, and transactions. The Netlify site is only a static notice; do not use its URL as the APK's API address.
+Render hosts the web app and API, while MongoDB Atlas stores server accounts, products, and transactions. The web app and API use the same Render origin.
 
-1. Push this project to GitHub, then in Render choose **New → Blueprint** and select this repository. Render reads `render.yaml` and creates an API-only Node service. The build command installs production dependencies and checks the API; it does not build the Vite website.
+1. Push this project to GitHub, then in Render choose **New → Blueprint** and select this repository. Render reads `render.yaml` and creates a Node service that builds and serves both the licensed web app and its API.
 2. During setup, enter `MONGODB_URI`, `LANDING_USERNAME`, and `LANDING_PASSWORD` as secret environment variables in Render. The Blueprint generates `LICENSE_ENCRYPTION_KEY` and sets `MONGODB_DATABASE=bulaluhan_pos`, `CORS_ORIGINS`, and API-only mode. For an existing manual service, add `LICENSE_ENCRYPTION_KEY` as a generated secret in Render. Keep secrets in Render's server-side environment; do not put them in `VITE_*` variables or commit them. Choose a long, new password rather than reusing one shared in chat.
-3. If configuring an existing manual Render service instead of a Blueprint, set **Build Command** to `npm ci --omit=dev && npm run build:api` and **Start Command** to `npm start`.
+3. If configuring an existing manual Render service instead of a Blueprint, set **Build Command** to `npm ci && npm run build && npm run build:api`, **Start Command** to `npm start`, and `API_ONLY=false`.
 4. In MongoDB Atlas, allow connections from the outbound IP addresses for the Render service's region. Avoid allowing all IP addresses unless you understand and accept the increased exposure.
 5. Deploy the service and open `https://YOUR-SERVICE.onrender.com/api/health`. The response should show `"configured":true`.
 6. Production builds default to `https://posapag.onrender.com`. To use a different API, set its URL before building. Then sync the Android project:
@@ -35,7 +35,7 @@ Render hosts the API and MongoDB Atlas stores server accounts, products, and tra
 
    Open `android` in Android Studio and build the APK. The APK uses this public HTTPS API URL; `localhost` would point back to the phone, not Render. The app keeps local data available offline and queues product/sale changes for synchronization when it reconnects.
 
-The Render home page prompts for the landing username and password, but that prompt protects only `/`; `/api/*` stays reachable so the APK can connect. The login selector fetches active usernames from the API, so usernames are visible to anyone who can reach the endpoint; PINs are not. Database reads and changes still require a valid POS server sign-in. Accounts created only in device-local setup are not cloud accounts. If the device loses connectivity after a cloud sign-in, queued changes sync when it reconnects; a device that was signed in locally while offline must sign in to a server account to start cloud sync. Render's free service may sleep when idle, so the first request after inactivity can take longer.
+Open `https://YOUR-SERVICE.onrender.com` to use the web app. Each installation must activate a POS license before use; after activation, sign in with a server account to sync products and transactions across the web app and APK. The login selector fetches active usernames from the API, so usernames are visible to anyone who can reach the endpoint; PINs are not. Database reads and changes still require a valid POS server sign-in. Accounts created only in device-local setup are not cloud accounts. If the device loses connectivity after a cloud sign-in, queued changes sync when it reconnects; a device that was signed in locally while offline must sign in to a server account to start cloud sync. Render's free service may sleep when idle, so the first request after inactivity can take longer.
 
 ### POS licenses
 
@@ -50,11 +50,21 @@ npm run dev
 
 The development command starts Vite and the optional API. Development mode skips the production license gate. No MongoDB configuration or server is needed to use the local POS. If the cloud API is deployed, activate a POS license and sign in with a server account to sync; otherwise, create a device-local Admin and PIN and that installation keeps its own accounts and data.
 
+## Windows desktop app
+
+Install dependencies, then run `npm run desktop:dev` to open the app in a desktop window while developing. To create a Windows installer, run:
+
+```powershell
+npm run desktop:build
+```
+
+The installer `.exe` is written to the `release` folder. Install it on Windows like other desktop software. Local POS data is stored separately for each Windows user and remains on that computer. Internet access is needed for cloud sign-in, license activation, and synchronization; local POS use remains available offline.
+
 ## Android receipt printer
 
 The Android build includes a generic ESC/POS printer adapter for USB OTG, paired Bluetooth SPP, and network printers. It supports common 58 mm and 80 mm layouts; printer-specific commands and non-ESC/POS models may need a vendor driver. USB printers need Android USB-host support and a data-capable USB-C/OTG cable or adapter. Connect a cash drawer to the printer's drawer port; the optional drawer pulse is sent only for cash sales when enabled. Drawer pulse wiring and pin behavior can vary by printer, so verify with the printer model before using it for live sales.
 
-Run `npm run android:sync`, then open the `android` project in Android Studio to build and install the app. Android Studio, a compatible JDK, and the Android SDK are required to create an APK.
+Run `npm run android:sync`, then open the `android` project in Android Studio to build and install the app. Android builds omit the web PWA service worker; an update also removes a previously cached worker without clearing local POS data. Android Studio, a compatible JDK, and the Android SDK are required to create an APK.
 
 ## Local accounts and offline data
 
